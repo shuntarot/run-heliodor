@@ -1,7 +1,8 @@
 /// heliodor's SoC (`heliodor_sys`) with four harts of the 2-wide core, for a
 /// board with room for them. The harts share the L2, the CLINT and the Debug
-/// Module; all four start at the reset vector. The AXI4 ID is 4 bits: the
-/// SoC's memory slot, two per hart and one for SBA.
+/// Module; all four start at the reset vector. The AXI4 ID is 5 bits: the
+/// SoC's memory slot, seven per hart (six dcache MSHR entries and the
+/// icache) and one for SBA.
 module heliodor_smp4_top (
     i_clk   : input clock,
     i_rst   : input reset,
@@ -15,7 +16,7 @@ module heliodor_smp4_top (
     o_dmi_prdata : output logic<32>,
     o_dmi_pready : output logic    ,
 
-    mem: modport $std::axi4_if::<$std::axi4_pkg::<32, 8, 4, 1, 1, 1, 1, 1>>::master,
+    mem: modport $std::axi4_if::<$std::axi4_pkg::<32, 8, 5, 1, 1, 1, 1, 1>>::master,
 ) {
     inst u_sys: heliodor_sys #(
         N_HARTS: 4,

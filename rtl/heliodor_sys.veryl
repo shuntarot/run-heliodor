@@ -17,8 +17,9 @@
 /// cached DRAM coherently while the core runs, unlike the `dram` window.
 module heliodor_sys #(
     param N_HARTS: u32 = 1,
-    // The ARID is the SoC's memory slot: two per hart and one for SBA.
-    const ID_W: u32 = $clog2(N_HARTS * 2 + 1),
+    // The ARID is the SoC's memory slot: one per dcache MSHR entry and one
+    // for the icache in each hart, and one for SBA.
+    const ID_W: u32 = $clog2(N_HARTS * (heliodor::cfg_w2::MSHR_N + 1) + 1),
 ) (
     i_clk   : input clock,
     i_rst   : input reset,

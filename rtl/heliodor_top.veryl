@@ -16,7 +16,7 @@ module heliodor_top (
     o_dmi_prdata : output logic<32>,
     o_dmi_pready : output logic    ,
 
-    mem: modport $std::axi4_if::<$std::axi4_pkg::<32, 8, 2, 1, 1, 1, 1, 1>>::master,
+    mem: modport $std::axi4_if::<$std::axi4_pkg::<32, 8, 3, 1, 1, 1, 1, 1>>::master,
 ) {
     inst u_sys: heliodor_sys #(
         N_HARTS: 1,
