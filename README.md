@@ -7,10 +7,12 @@ loads and stores through one memory, which the host fills before the core
 starts.
 
 `rtl/heliodor_sys.veryl` is heliodor's SoC (`heliodor_soc_smp`): the 2-wide
-core with its caches, the shared L2, CLINT, PLIC and Debug Module. The SoC
-ends in one AXI4 master, which goes to the harness's `dram`, and the Debug
-Module's DMI goes to the host, so `hio cpu` (`info`, `halt`, `regs`, `step`,
-`break`, ...) works on the running core.
+core with its caches, the shared L2, CLINT, the AIA interrupt controllers
+(an APLIC and an IMSIC per hart) and Debug Module. The SoC ends in one AXI4
+master, which goes to the harness's `dram`, and the Debug Module's DMI goes
+to the host, so `hio cpu` (`info`, `halt`, `regs`, `step`, `break`, ...)
+works on the running core. The SoC's I/O slave port goes to the host too
+(bundle `io`): its reads and writes of DRAM are coherent with the caches.
 
 ## Address map
 
@@ -18,23 +20,30 @@ Module's DMI goes to the host, so `hio cpu` (`info`, `halt`, `regs`, `step`,
 |---|---|---|
 | `0x0000_4000` – `0x0000_5FFF` | 8 KB | Debug Module |
 | `0x0200_0000` – `0x0200_FFFF` | 64 KB | CLINT |
-| `0x0C00_0000` – `0x0C3F_FFFF` | 4 MB | PLIC |
+| `0x0C00_0000` – `0x0C3F_FFFF` | 4 MB | APLIC, machine domain |
+| `0x0D00_0000` – `0x0D00_3FFF` | 16 KB | APLIC, supervisor domain |
 | `0x1000_0000` – `0x1000_0FFF` | 4 KB | UART (not connected; the console is RTT) |
+| `0x2400_0000` – `0x240F_FFFF` | 1 MB | IMSIC, machine files |
+| `0x2800_0000` – `0x280F_FFFF` | 1 MB | IMSIC, supervisor and guest files |
 | `0x8000_0000` – `0x81FF_FFFF` | 32 MB | DRAM, cached: the reset PC, the program |
 | `0x8200_0000` – `0x83FF_FFFF` | 32 MB | DRAM, not cached: the RTT console, `tohost` |
 | `0x8400_0000` – `0xFFFF_FFFF` | 1984 MB | DRAM, cached |
 
 Every other address is a hole. The caches write back and nothing writes them
 back to DRAM, so what the host must see goes to the 32 MB that are not
-cached. `hio cpu mem --sba` reads cached memory as the core sees it.
+cached. `hio cpu mem --sba` reads cached memory as the core sees it, and so
+does the `io` bundle (`hio read io 0x80000000`), which takes the DUT's own
+addresses.
 
 ## Requirements
 
-- Veryl, with `veryl-harness` and `hio` from veryl-harness
-- [heliodor](https://github.com/dalance/heliodor) at commit `94e53244`,
+- Veryl 0.23.0 or newer, with `veryl-harness` and `hio` from veryl-harness
+- [heliodor](https://github.com/dalance/heliodor) at commit `ecafb2c3`,
   cloned beside this directory
   (`git clone https://github.com/dalance/heliodor ../heliodor`, then
-  `git -C ../heliodor checkout 94e53244`)
+  `git -C ../heliodor checkout ecafb2c3`). `veryl build` also tries to
+  build heliodor's spike co-simulation component and reports an error when
+  spike is missing; the design does not use it, and the build goes on
 - Vivado and a VCU118, for the board
 - Rust through rustup, for the firmware
 - `riscv64-unknown-elf-gcc` for `asm/` and riscv-tests;
@@ -90,11 +99,12 @@ Firmware runs with `cargo run -p <app>`, and Linux with
 LUT and FF counts, block RAM in 36 Kb blocks, after place and route. The
 core is the DUT alone; the design adds the harness, with the memory latency
 model (`model = true`), and the board's memory controller. On the VCU118 the
-core also takes one UltraRAM.
+core also takes 33 UltraRAMs. The VU440 row is from an older heliodor; it
+has not been built since.
 
 | Board | Clock | Core LUT / FF / BRAM / DSP | Design LUT / FF / BRAM / DSP |
 |---|---|---|---|
-| VCU118, PCIe | 20 MHz | 325,836 / 102,891 / 59.5 / 348 | 365,707 / 143,999 / 107 / 351 |
+| VCU118, PCIe | 20 MHz | 375,995 / 141,970 / 63.5 / 124 | 415,161 / 183,313 / 111 / 127 |
 | VU440, PCIe, four harts | 10 MHz | 1,282,907 / 396,105 / 150 / 1,396 | 1,331,077 / 433,286 / 184.5 / 1,399 |
 
 ## Files

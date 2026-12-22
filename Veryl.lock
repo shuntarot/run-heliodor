@@ -7,12 +7,12 @@ name = "hns"
 dependencies = []
 
 [projects.source]
-uuid = "2d93f244-e8d9-5cc6-9410-5286885854de"
+uuid = "cbd97bbc-f9d7-535f-9222-e2067b883c8a"
 url = "https://github.com/shuntarot/uharness"
 path = "rtl/hns"
 project = "hns"
-version = "0.15.0"
-revision = "f57e837521c230cac7c4e2aac5cfde9eb85bf021"
+version = "0.17.0"
+revision = "6619ea714fedc07dc53c424f88292edcc8f64c41"
 
 [projects.properties]
 

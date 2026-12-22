@@ -1,10 +1,11 @@
 /// heliodor's SoC (`heliodor_soc_smp`) with N_HARTS harts of the 2-wide core,
-/// its memory map, and its DRAM port as plain AXI4 signals. The top for each
-/// board puts these on the harness's AXI4 interface, whose ID width depends on
-/// N_HARTS.
+/// its memory map, its DRAM port and its I/O slave port as plain AXI4
+/// signals. The top for each board puts these on the harness's AXI4
+/// interfaces; the DRAM port's ID width depends on N_HARTS.
 ///
 /// The memory map is the Linux boot map of heliodor's test benches: DRAM from
-/// 0x8000_0000 (`dut_base`), CLINT, PLIC and UART as IO. DRAM is the 2 GB
+/// 0x8000_0000 (`dut_base`), CLINT, the AIA's APLIC and IMSICs, and the UART
+/// as IO. DRAM is the 2 GB
 /// up to 0xFFFF_FFFF, which the harness's 32-bit AXI4 address reaches, and
 /// the core caches all of it but 0x8200_0000 to 0x83FF_FFFF. Those 32 MB are
 /// not cached, one dword per access, so the host sees what the core writes
@@ -15,11 +16,22 @@
 /// (`hio cpu`). Its code and data sit at 0x4000 and 0x5000. Its System Bus
 /// Access goes through the L2 and recalls lines the L1 owns, so it reads
 /// cached DRAM coherently while the core runs, unlike the `dram` window.
+///
+/// The I/O slave port is the SoC's DMA port: it reads and writes DRAM
+/// coherently with the harts' caches, a line at a time, so the host reads
+/// what the core has written even while it sits in a cache. Writes of four
+/// bytes at offset 0 of an IMSIC page are MSIs.
+///
+/// External interrupts are AIA's: an APLIC in MSI mode and an IMSIC per hart.
+/// Nothing drives the APLIC's sources here. RNMI, the RERI error banks, the
+/// DMA engine and the IOMMU are left out.
 module heliodor_sys #(
     param N_HARTS: u32 = 1,
     // The ARID is the SoC's memory slot: one per dcache MSHR entry and one
-    // for the icache in each hart, and one for SBA.
-    const ID_W: u32 = $clog2(N_HARTS * (heliodor::cfg_w2::MSHR_N + 1) + 1),
+    // for the icache in each hart, one for SBA, and the I/O slots.
+    const ID_W: u32 = $clog2(N_HARTS * (heliodor::cfg_w2::MSHR_N + 1) + 1 + heliodor::soc_pkg::IO_SLOTS),
+    // The I/O slave port's ID width
+    const IO_ID_W: u32 = 4,
 ) (
     i_clk   : input clock,
     i_rst   : input reset,
@@ -62,6 +74,36 @@ module heliodor_sys #(
     o_axi_bready : output logic      ,
     i_axi_bid    : input  logic<ID_W>,
     i_axi_bresp  : input  logic<2>   ,
+
+    i_io_awvalid: input  logic         ,
+    o_io_awready: output logic         ,
+    i_io_awid   : input  logic<IO_ID_W>,
+    i_io_awaddr : input  logic<32>     ,
+    i_io_awlen  : input  logic<8>      ,
+    i_io_awsize : input  logic<3>      ,
+    i_io_awburst: input  logic<2>      ,
+    i_io_wvalid : input  logic         ,
+    o_io_wready : output logic         ,
+    i_io_wdata  : input  logic<64>     ,
+    i_io_wstrb  : input  logic<8>      ,
+    i_io_wlast  : input  logic         ,
+    o_io_bvalid : output logic         ,
+    i_io_bready : input  logic         ,
+    o_io_bid    : output logic<IO_ID_W>,
+    o_io_bresp  : output logic<2>      ,
+    i_io_arvalid: input  logic         ,
+    o_io_arready: output logic         ,
+    i_io_arid   : input  logic<IO_ID_W>,
+    i_io_araddr : input  logic<32>     ,
+    i_io_arlen  : input  logic<8>      ,
+    i_io_arsize : input  logic<3>      ,
+    i_io_arburst: input  logic<2>      ,
+    o_io_rvalid : output logic         ,
+    i_io_rready : input  logic         ,
+    o_io_rid    : output logic<IO_ID_W>,
+    o_io_rdata  : output logic<64>     ,
+    o_io_rresp  : output logic<2>      ,
+    o_io_rlast  : output logic         ,
 ) {
     import heliodor::pma_pkg::*;
 
@@ -132,13 +174,20 @@ module heliodor_sys #(
         cbo_ok       : 0
     };
 
-    const MAP_N: u32               = 12;
+    const MAP_N: u32               = 15;
     const MAP  : PmaRegion [MAP_N] = '{
         PmaRegion'{base: 40'h00_0000_4000, mask: 40'hff_ffff_f000, attr: DM_CODE_ATTR},
         PmaRegion'{base: 40'h00_0000_5000, mask: 40'hff_ffff_f000, attr: DM_DATA_ATTR},
+        // CLINT
         PmaRegion'{base: 40'h00_0200_0000, mask: 40'hff_ffff_0000, attr: IO_ATTR},
+        // APLIC, machine domain, then supervisor domain
         PmaRegion'{base: 40'h00_0c00_0000, mask: 40'hff_ffc0_0000, attr: IO_ATTR},
+        PmaRegion'{base: 40'h00_0d00_0000, mask: 40'hff_ffff_c000, attr: IO_ATTR},
+        // UART
         PmaRegion'{base: 40'h00_1000_0000, mask: 40'hff_ffff_f000, attr: IO_ATTR},
+        // IMSIC, machine files, then supervisor and guest files
+        PmaRegion'{base: 40'h00_2400_0000, mask: 40'hff_fff0_0000, attr: IO_ATTR},
+        PmaRegion'{base: 40'h00_2800_0000, mask: 40'hff_fff0_0000, attr: IO_ATTR},
         PmaRegion'{base: 40'h00_8000_0000, mask: 40'hff_fe00_0000, attr: DRAM_ATTR},
         PmaRegion'{base: 40'h00_8200_0000, mask: 40'hff_fe00_0000, attr: NC_ATTR},
         // The rest of the 2 GB, in aligned powers of two: regions must not
@@ -157,10 +206,18 @@ module heliodor_sys #(
     assign o_axi_awaddr = awaddr[31:0];
 
     inst u_soc: heliodor::heliodor_soc_smp #(
-        N_HARTS    : N_HARTS                       ,
-        CORE       : heliodor::soc_pkg::CoreSel::W2,
-        PMA_N      : MAP_N                         ,
-        PMA_REGIONS: MAP                           ,
+        N_HARTS    : N_HARTS                         ,
+        CORE       : heliodor::soc_pkg::CoreSel::W2  ,
+        PMA_N      : MAP_N                           ,
+        PMA_REGIONS: MAP                             ,
+        IRQ_ARCH   : heliodor::soc_pkg::IrqArch::AIA ,
+        IO_SLV     : 1'b1                            ,
+        IO_ID_W    : IO_ID_W                         ,
+        DMA_EN     : 1'b0                            ,
+        IOMMU_EN   : 1'b0                            ,
+        RNMI_EN    : 1'b0                            ,
+        RERI_EN    : 1'b0                            ,
+        ECC_EN     : 1'b0                            ,
     ) (
         clk                  : i_clk            ,
         rst                  : i_rst            ,
@@ -202,6 +259,49 @@ module heliodor_sys #(
         i_axi_bid            : i_axi_bid        ,
         i_axi_bresp          : i_axi_bresp      ,
         o_axi_err            : _                ,
+        o_mmio_arvalid       : _                ,
+        o_mmio_araddr        : _                ,
+        o_mmio_arsize        : _                ,
+        o_mmio_arprot        : _                ,
+        o_mmio_rready        : _                ,
+        o_mmio_awvalid       : _                ,
+        o_mmio_awaddr        : _                ,
+        o_mmio_awsize        : _                ,
+        o_mmio_awprot        : _                ,
+        o_mmio_wvalid        : _                ,
+        o_mmio_wdata         : _                ,
+        o_mmio_wstrb         : _                ,
+        o_mmio_bready        : _                ,
+        o_mmio_err           : _                ,
+        i_io_awvalid         : i_io_awvalid     ,
+        o_io_awready         : o_io_awready     ,
+        i_io_awid            : i_io_awid        ,
+        i_io_awaddr          : {8'd0, i_io_awaddr},
+        i_io_awlen           : i_io_awlen       ,
+        i_io_awsize          : i_io_awsize      ,
+        i_io_awburst         : i_io_awburst     ,
+        i_io_wvalid          : i_io_wvalid      ,
+        o_io_wready          : o_io_wready      ,
+        i_io_wdata           : i_io_wdata       ,
+        i_io_wstrb           : i_io_wstrb       ,
+        i_io_wlast           : i_io_wlast       ,
+        o_io_bvalid          : o_io_bvalid      ,
+        i_io_bready          : i_io_bready      ,
+        o_io_bid             : o_io_bid         ,
+        o_io_bresp           : o_io_bresp       ,
+        i_io_arvalid         : i_io_arvalid     ,
+        o_io_arready         : o_io_arready     ,
+        i_io_arid            : i_io_arid        ,
+        i_io_araddr          : {8'd0, i_io_araddr},
+        i_io_arlen           : i_io_arlen       ,
+        i_io_arsize          : i_io_arsize      ,
+        i_io_arburst         : i_io_arburst     ,
+        o_io_rvalid          : o_io_rvalid      ,
+        i_io_rready          : i_io_rready      ,
+        o_io_rid             : o_io_rid         ,
+        o_io_rdata           : o_io_rdata       ,
+        o_io_rresp           : o_io_rresp       ,
+        o_io_rlast           : o_io_rlast       ,
         o_uart_tx_valid      : _                ,
         o_uart_tx_data       : _                ,
         o_retire             : _                ,
@@ -210,7 +310,11 @@ module heliodor_sys #(
         o_core_chk           : _                ,
         o_core_perf          : _                ,
         o_mc_perf            : _                ,
+        o_es_ready           : _                ,
+        o_crit_err           : _                ,
         o_io_obs             : _                ,
+        o_msi_obs            : _                ,
+        o_pwr_off            : _                ,
         i_dm_rst             : i_dm_rst         ,
         i_dm_psel            : i_dmi_psel       ,
         i_dm_penable         : i_dmi_penable    ,

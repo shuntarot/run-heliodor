@@ -21,8 +21,16 @@ model    = true
 backing = "dmi"
 reset   = "i_dm_rst"
 
+# The SoC's I/O slave port: reads and writes of DRAM that are coherent with
+# the harts' caches, so the host sees what the core wrote even while it is
+# still in a cache. Its address is the DUT's own (DRAM from 0x8000_0000).
+[bundle.io]
+backing  = "slave"
+aperture = "1M"
+ports    = ["io"]
+
 [pcie]
-bar_bytes = "2M"
+bar_bytes = "4M"
 
 [vivado]
 tcl = "vivado.tcl"

@@ -16,3 +16,6 @@
 
 # riscv-tests built for the board (riscv-tests/Makefile)
 /riscv-tests/build/
+
+# The FPGA clock gate (vivado.tcl reads it)
+!/vivado/*.sv
