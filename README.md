@@ -88,7 +88,9 @@ hio --regs hns/vcu118/regs.json write mem_wr_latency 160
 ```
 
 Firmware runs with `cargo run -p <app>`, and Linux with
-`hio cpu boot linux/linux.elf`:
+`hio cpu boot linux/linux.elf` (Linux 6.6 on a small firmware) or
+`linux/linux-sbi.elf` (Linux 7.3.9 through OpenSBI and the AIA, as heliodor
+boots it):
 
 - [doc/apps.md](doc/apps.md): the firmware (`hello`, `console`, `memlat`, `membw`,
   `membwv`, `issue`) and riscv-tests
@@ -117,7 +119,7 @@ has not been built since.
 | `asm/` | the bring-up program |
 | `riscv-tests/` | riscv-tests' isa tests, linked for this board |
 | `bsp/`, `apps/` | the firmware's startup and console, and the programs |
-| `linux/` | Linux, busybox and the SBI firmware |
+| `linux/` | Linux, busybox, the SBI firmware, and the OpenSBI boot |
 
 ## License
 

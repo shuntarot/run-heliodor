@@ -1,0 +1,170 @@
+/* heliodor in the harness, one hart, booted through OpenSBI: heliodor's
+ * test/linux/dts/linux_n1.dts, changed for the board.
+ *
+ * - Memory is 2 GB from 0x8000_0000. The 32 MB at 0x8200_0000 is not
+ *   cached by the core, so the host and the core see the same bytes there:
+ *   tohost (the syscon that ends the run) and the RTT console.
+ * - The console is RTT, which OpenSBI's `segger,rtt` driver serves; Linux
+ *   uses it through the SBI debug console (hvc0). There is no UART.
+ * - mtime counts at a tenth of the 20 MHz core clock.
+ * - Left out: the power controller and the idle state that uses it (not
+ *   in this SoC's address map), the RERI banks (RERI_EN is 0), and Zkr (no
+ *   entropy source is connected, so `seed` never has one).
+ */
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "heliodor,rv64";
+	model = "heliodor on veryl-harness (1 hart, OpenSBI)";
+
+	chosen {
+		bootargs = "earlycon=sbi console=hvc0 no4lvl nokaslr";
+		stdout-path = "/rtt@82004000";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <2000000>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "riscv";
+			reg = <0>;
+			riscv,isa = "rv64imafdcv_zicbom_zicboz_zicntr_zihintpause_zihpm_zba_zbb_zbs_zawrs_smaia_smepmp_ssaia_sscofpmf_sstc_svadu_svinval_svnapot_svpbmt";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "d", "c", "v",
+				"zicsr", "zifencei", "zicntr", "zihpm",
+				"zicbom", "zicboz", "zihintpause",
+				"zba", "zbb", "zbs", "zawrs",
+				"smaia", "smepmp", "ssaia", "sscofpmf", "sstc", "svadu", "svinval", "svnapot", "svpbmt";
+			riscv,cbom-block-size = <64>;
+			riscv,cboz-block-size = <64>;
+			mmu-type = "riscv,sv39";
+			status = "okay";
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+			};
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x80000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* DRAM the core does not cache: tohost and the RTT console. */
+		uncached@82000000 {
+			reg = <0x0 0x82000000 0x0 0x2000000>;
+			no-map;
+		};
+	};
+
+	/* tohost: `hio cpu boot` exits 0 on 1 and fails on 3. */
+	exit_syscon: syscon@82000000 {
+		compatible = "syscon";
+		reg = <0x0 0x82000000 0x0 0x1000>;
+	};
+
+	poweroff {
+		compatible = "syscon-poweroff";
+		regmap = <&exit_syscon>;
+		offset = <0x0>;
+		value = <0x1>;
+	};
+
+	reboot {
+		compatible = "syscon-reboot";
+		regmap = <&exit_syscon>;
+		offset = <0x0>;
+		value = <0x3>;
+	};
+
+	/* The RTT control block (`_SEGGER_RTT`) and its buffers. */
+	rtt@82004000 {
+		compatible = "segger,rtt";
+		reg = <0x0 0x82004000 0x0 0x4000>;
+	};
+
+	/* SBI PMU, as heliodor's linux_n1.dts: the generic events the core's
+	 * HPM event bus counts (mhpmevent 1 retired mispredicted control ops,
+	 * 3 dispatch idle, 4 dispatch stalled for a resource) on any of
+	 * mhpmcounter3..31, and the raw selectors 0..7. */
+	pmu {
+		compatible = "riscv,pmu";
+		riscv,event-to-mhpmevent = <0x00001 0x0 0x8>,
+		                           <0x00002 0x0 0x9>,
+		                           <0x00006 0x0 0x1>,
+		                           <0x00008 0x0 0x3>,
+		                           <0x00009 0x0 0x4>;
+		riscv,event-to-mhpmcounters = <0x00001 0x00002 0xfffffff8>,
+		                              <0x00006 0x00006 0xfffffff8>,
+		                              <0x00008 0x00009 0xfffffff8>;
+		riscv,raw-event-to-mhpmcounters = <0x0 0x0 0xffffffff 0xfffffff8 0xfffffff8>,
+		                                  <0x0 0x8 0xffffffff 0xfffffffe 0xfffffff8>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint@2000000 {
+			compatible = "riscv,clint0";
+			reg = <0x0 0x2000000 0x0 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		imsics_m: interrupt-controller@24000000 {
+			compatible = "riscv,imsics";
+			reg = <0x0 0x24000000 0x0 0x1000>;
+			#interrupt-cells = <0>;
+			interrupt-controller;
+			msi-controller;
+			interrupts-extended = <&cpu0_intc 11>;
+			riscv,num-ids = <255>;
+		};
+
+		imsics: interrupt-controller@28000000 {
+			compatible = "riscv,imsics";
+			reg = <0x0 0x28000000 0x0 0x2000>;
+			#interrupt-cells = <0>;
+			interrupt-controller;
+			msi-controller;
+			interrupts-extended = <&cpu0_intc 9>;
+			riscv,num-ids = <255>;
+			riscv,guest-index-bits = <1>;
+		};
+
+		aplic_m: interrupt-controller@c000000 {
+			compatible = "riscv,aplic";
+			reg = <0x0 0xc000000 0x0 0x4000>;
+			#interrupt-cells = <2>;
+			interrupt-controller;
+			msi-parent = <&imsics_m>;
+			riscv,num-sources = <31>;
+			riscv,children = <&aplic>;
+			riscv,delegation = <&aplic 1 31>;
+		};
+
+		aplic: interrupt-controller@d000000 {
+			compatible = "riscv,aplic";
+			reg = <0x0 0xd000000 0x0 0x4000>;
+			#interrupt-cells = <2>;
+			interrupt-controller;
+			msi-parent = <&imsics>;
+			riscv,num-sources = <31>;
+		};
+	};
+};

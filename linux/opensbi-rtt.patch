@@ -1,0 +1,184 @@
+diff --git a/lib/utils/serial/Kconfig b/lib/utils/serial/Kconfig
+index 21619d0..61ee719 100644
+--- a/lib/utils/serial/Kconfig
++++ b/lib/utils/serial/Kconfig
+@@ -34,6 +34,10 @@ config FDT_SERIAL_RENESAS_SCIF
+ 	select SERIAL_RENESAS_SCIF
+ 	default n
+ 
++config FDT_SERIAL_RTT
++	bool "SEGGER RTT console FDT driver"
++	default n
++
+ config FDT_SERIAL_SHAKTI
+ 	bool "Shakti UART FDT driver"
+ 	select SERIAL_SHAKTI
+diff --git a/lib/utils/serial/fdt_serial_rtt.c b/lib/utils/serial/fdt_serial_rtt.c
+new file mode 100644
+index 0000000..0eb1524
+--- /dev/null
++++ b/lib/utils/serial/fdt_serial_rtt.c
+@@ -0,0 +1,149 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * The console on a SEGGER RTT control block in memory, for veryl-harness:
++ * `hio cpu boot` finds the block by the ELF's `_SEGGER_RTT` symbol and
++ * clears it after loading, so the block is set up here, with the id last.
++ * The block must be in memory the core does not cache, so that the host
++ * and the core see the same bytes. The node's reg is one naturally aligned
++ * power of two, which becomes one M-mode-only region of the root domain:
++ * with Smepmp, M-mode reaches only the regions it is given.
++ *
++ * The DT node gives the block and the space after it:
++ *
++ *   reg + 0x000   the control block (176 bytes)
++ *   reg + 0x100   the channel names
++ *   reg + 0x1000  up channel 0, "Terminal", 4096 bytes: the console
++ *   reg + 0x2000  up channel 1, "hio-exit", 16 bytes: not used here
++ *   reg + 0x2100  down channel 0, "Terminal", 7936 bytes: keys
++ */
++
++#include <sbi/riscv_io.h>
++#include <sbi/sbi_console.h>
++#include <sbi/sbi_domain.h>
++#include <sbi/sbi_error.h>
++#include <sbi_utils/fdt/fdt_helper.h>
++#include <sbi_utils/serial/fdt_serial.h>
++
++struct rtt_channel {
++	u64 name;
++	u64 buf;
++	u64 size;
++	u64 wr;
++	u64 rd;
++	u64 flags;
++};
++
++struct rtt_block {
++	char id[16];
++	u64 max_up;
++	u64 max_down;
++	struct rtt_channel up[2];
++	struct rtt_channel down[1];
++};
++
++#define RTT_NAMES	0x100
++#define RTT_UP0		0x1000
++#define RTT_UP1		0x2000
++#define RTT_DOWN0	0x2100
++#define RTT_END		0x4000
++
++/* Up channel 0 blocks while it is full, so nothing is lost while the host
++ * drains it. */
++#define RTT_MODE_BLOCK	2
++
++static volatile struct rtt_block *rtt;
++
++static void rtt_putc(char ch)
++{
++	volatile struct rtt_channel *c = &rtt->up[0];
++	u64 wr = c->wr;
++	u64 next = wr + 1 < c->size ? wr + 1 : 0;
++
++	while (next == c->rd)
++		;
++	((volatile char *)(unsigned long)c->buf)[wr] = ch;
++	wmb();
++	c->wr = next;
++}
++
++static int rtt_getc(void)
++{
++	volatile struct rtt_channel *c = &rtt->down[0];
++	u64 rd = c->rd;
++	int ch;
++
++	if (rd == c->wr)
++		return -1;
++	ch = ((volatile unsigned char *)(unsigned long)c->buf)[rd];
++	mb();
++	c->rd = rd + 1 < c->size ? rd + 1 : 0;
++	return ch;
++}
++
++static struct sbi_console_device rtt_console = {
++	.name = "rtt",
++	.console_putc = rtt_putc,
++	.console_getc = rtt_getc,
++};
++
++static void rtt_channel_set(volatile struct rtt_channel *c, u64 name,
++			    u64 buf, u64 size, u64 flags)
++{
++	c->name = name;
++	c->buf = buf;
++	c->size = size;
++	c->wr = 0;
++	c->rd = 0;
++	c->flags = flags;
++}
++
++static int serial_rtt_init(const void *fdt, int nodeoff,
++			   const struct fdt_match *match)
++{
++	static const char names[] = "Terminal\0hio-exit";
++	volatile char *p;
++	uint64_t base, size;
++	unsigned long i;
++	int rc;
++
++	rc = fdt_get_node_addr_size(fdt, nodeoff, 0, &base, &size);
++	if (rc < 0 || !base || size < RTT_END)
++		return SBI_ENODEV;
++
++	rtt = (volatile struct rtt_block *)(unsigned long)base;
++	p = (volatile char *)(unsigned long)(base + RTT_NAMES);
++	for (i = 0; i < sizeof(names); i++)
++		p[i] = names[i];
++
++	rtt->max_up = 2;
++	rtt->max_down = 1;
++	rtt_channel_set(&rtt->up[0], base + RTT_NAMES, base + RTT_UP0,
++			RTT_UP1 - RTT_UP0, RTT_MODE_BLOCK);
++	rtt_channel_set(&rtt->up[1], base + RTT_NAMES + 9, base + RTT_UP1,
++			16, RTT_MODE_BLOCK);
++	rtt_channel_set(&rtt->down[0], base + RTT_NAMES, base + RTT_DOWN0,
++			RTT_END - RTT_DOWN0, 0);
++	wmb();
++
++	/* The id goes last: the host waits for it. */
++	for (i = 0; i < sizeof(rtt->id); i++)
++		rtt->id[i] = "SEGGER RTT"[i < 10 ? i : 10];
++	wmb();
++
++	sbi_console_set_device(&rtt_console);
++	return sbi_domain_root_add_memrange(base, size, size,
++					    SBI_DOMAIN_MEMREGION_MMIO |
++					    SBI_DOMAIN_MEMREGION_M_READABLE |
++					    SBI_DOMAIN_MEMREGION_M_WRITABLE);
++}
++
++static const struct fdt_match serial_rtt_match[] = {
++	{ .compatible = "segger,rtt" },
++	{ },
++};
++
++const struct fdt_driver fdt_serial_rtt = {
++	.match_table = serial_rtt_match,
++	.init = serial_rtt_init,
++};
+diff --git a/lib/utils/serial/objects.mk b/lib/utils/serial/objects.mk
+index 94cf3a4..c971faf 100644
+--- a/lib/utils/serial/objects.mk
++++ b/lib/utils/serial/objects.mk
+@@ -25,6 +25,9 @@ libsbiutils-objs-$(CONFIG_FDT_SERIAL_HTIF) += serial/fdt_serial_htif.o
+ carray-fdt_serial_drivers-$(CONFIG_FDT_SERIAL_RENESAS_SCIF) += fdt_serial_renesas_scif
+ libsbiutils-objs-$(CONFIG_FDT_SERIAL_RENESAS_SCIF) += serial/fdt_serial_renesas_scif.o
+ 
++carray-fdt_serial_drivers-$(CONFIG_FDT_SERIAL_RTT) += fdt_serial_rtt
++libsbiutils-objs-$(CONFIG_FDT_SERIAL_RTT) += serial/fdt_serial_rtt.o
++
+ carray-fdt_serial_drivers-$(CONFIG_FDT_SERIAL_SHAKTI) += fdt_serial_shakti
+ libsbiutils-objs-$(CONFIG_FDT_SERIAL_SHAKTI) += serial/fdt_serial_shakti.o
+ 

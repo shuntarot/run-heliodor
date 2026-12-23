@@ -3,3 +3,4 @@
 /linux.elf
 /linux-smp4.elf
 /linux-qemu.elf
+/linux-sbi.elf
