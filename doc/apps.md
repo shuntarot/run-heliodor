@@ -14,6 +14,7 @@ cargo run-emu -p console   # the same on QEMU's virt machine
 cargo run --release -p memlat
 cargo run --release -p membw
 cargo run --release -p membwv
+cargo run --release -p memsetv
 cargo run --release -p issue
 ```
 
@@ -24,6 +25,7 @@ cargo run --release -p issue
 | `memlat` | measures load latency |
 | `membw` | measures bandwidth |
 | `membwv` | measures bandwidth with vector loads and stores |
+| `memsetv` | measures one vector load or store, and memset with and without V |
 | `issue` | measures what controlling the system through registers costs |
 
 ## memlat
@@ -92,6 +94,37 @@ VCU118, one hart, DRAM held at 160 cycles, with `membw` run beside it:
 - The vector unit moves memory one element at a time: about 11 cycles an
   element from the L1 D-cache at LMUL 4. Scalar code is faster at every
   level.
+
+## memsetv
+
+Why a vector memset is slow on this core, in core cycles. glibc 2.43 picks
+a vector memset when Linux reports V: one loop of `vsetvli e8, m8` and
+`vse8.v`, with no scalar path for short lengths. `memsetv` has it, and a
+scalar memset in the shape of glibc's (`sd` eight at a time), in assembly.
+It runs in M-mode, on data held in the L1 D-cache, in under a second. On
+the VCU118, one hart, VLEN 128:
+
+| Instruction, LMUL 8 | Elements | Cycles | Cycles an element |
+|---|---|---|---|
+| `vse8.v` / `vle8.v` | 128 | 924 / 911 | 7.2 / 7.1 |
+| `vse16.v` / `vle16.v` | 64 | 476 / 463 | 7.4 / 7.2 |
+| `vse32.v` / `vle32.v` | 32 | 252 / 239 | 7.9 / 7.5 |
+| `vse64.v` / `vle64.v` | 16 | 141 / 127 | 8.8 / 7.9 |
+| `vmv.v.x` (e8, no memory) | 128 | 27 | 0.21 |
+
+| memset of | 8 B | 64 B | 256 B | 1 KB | 4 KB |
+|---|---|---|---|---|---|
+| Scalar | 20 | 24 | 51 | 159 | 591 |
+| Vector | 115 | 505 | 1875 | 7407 | 29535 |
+
+The cycles include the loop around each instruction or call.
+
+- A unit-stride vector load or store takes about 7 cycles an element,
+  whatever the element's width, plus about 27 cycles a store and 15 a load.
+  At e8 that is 7 cycles a byte.
+- So the vector memset is slower than the scalar one at every length: 5.7
+  times at 8 bytes, 50 times at 4 KB. Starting 3 bytes past an 8-byte
+  boundary changes neither.
 
 ## issue
 

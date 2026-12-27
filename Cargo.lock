@@ -67,6 +67,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "memsetv"
+version = "0.1.0"
+dependencies = [
+ "heliodor-bsp",
+]
+
+[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

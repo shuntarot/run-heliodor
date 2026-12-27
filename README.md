@@ -93,7 +93,7 @@ Firmware runs with `cargo run -p <app>`, and Linux with
 boots it):
 
 - [doc/apps.md](doc/apps.md): the firmware (`hello`, `console`, `memlat`, `membw`,
-  `membwv`, `issue`) and riscv-tests
+  `membwv`, `memsetv`, `issue`) and riscv-tests
 - [doc/linux.md](doc/linux.md): Linux
 
 ## Size
